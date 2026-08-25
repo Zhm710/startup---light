@@ -14,8 +14,10 @@
 - 成熟度：可行性准备阶段。
 - 编译环境：暂用 `esp32-s3-devkitc-1`，并按 N16R8 配置 16 MB Flash 与 8 MB OPI PSRAM。
 - 固件行为：低亮度单灯追逐；依次轮换红、绿、蓝；GPIO18；30 颗灯。
-- 上传状态：`not run`。没有确认串口和接线前不得烧录。
-- 物理测试：`not run`。
+- 上传状态：`passed`。2026-08-25 通过 CH343 `COM17` 烧录提交 `0bd7245` 对应固件；esptool 写入后哈希校验通过并完成硬复位。
+- 目标识别：`confirmed-inspection`。esptool 识别到 ESP32-S3 rev 0.2 与 8 MB 嵌入式 PSRAM。
+- 串口观察：`inconclusive`。CH343 `COM17` 未收到日志；当前构建启用了原生 USB CDC，不能据此判定程序未运行。
+- 灯带物理测试：等待用户观察，尚未记录为通过或失败。
 
 ## 可行性测试验收标准
 
