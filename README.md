@@ -89,7 +89,7 @@ ffmpeg -i input.mp3 -ac 1 -ar 32000 -c:a pcm_s16le 01_fire.wav
 & 'C:\Users\hengm\.platformio\penv\Scripts\platformio.exe' run
 ```
 
-2026-08-28 已使用 PlatformIO 6.1.19、espressif32 7.0.1、Arduino-ESP32 2.0.17 编译通过。编译占用：RAM 20,816 B（6.4%），Flash 347,369 B（5.3%）。
+2026-08-28 已使用 PlatformIO 6.1.19、espressif32 7.0.1、Arduino-ESP32 2.0.17 编译通过。精简版编译占用：RAM 20,816 B（6.4%），Flash 346,153 B（5.3%）。
 
 本次没有烧录开发板，也没有执行实机测试。
 
