@@ -1,21 +1,102 @@
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
-#include <SD.h>
 #include <SPI.h>
 
-// ESP32-S3 board pins
 constexpr uint8_t RGB_PIN = 48;
 constexpr uint8_t SD_CS = 10;
 constexpr uint8_t SD_MOSI = 11;
 constexpr uint8_t SD_SCK = 12;
 constexpr uint8_t SD_MISO = 13;
+constexpr uint32_t SD_SPI_HZ = 400000;
 
 Adafruit_NeoPixel rgb(1, RGB_PIN, NEO_GRB + NEO_KHZ800);
-bool sdFailed = false;
+bool testFailed = false;
 
 void setLed(uint8_t red, uint8_t green, uint8_t blue) {
   rgb.setPixelColor(0, rgb.Color(red, green, blue));
   rgb.show();
+}
+
+uint8_t sendCommand(uint8_t command, uint32_t argument, uint8_t crc,
+                    uint8_t* extra = nullptr, size_t extraLength = 0) {
+  SPI.beginTransaction(SPISettings(SD_SPI_HZ, MSBFIRST, SPI_MODE0));
+
+  digitalWrite(SD_CS, HIGH);
+  SPI.transfer(0xFF);
+  digitalWrite(SD_CS, LOW);
+
+  SPI.transfer(0x40 | command);
+  SPI.transfer(argument >> 24);
+  SPI.transfer(argument >> 16);
+  SPI.transfer(argument >> 8);
+  SPI.transfer(argument);
+  SPI.transfer(crc);
+
+  uint8_t response = 0xFF;
+  for (uint8_t i = 0; i < 16 && (response & 0x80); ++i) {
+    response = SPI.transfer(0xFF);
+  }
+
+  for (size_t i = 0; i < extraLength; ++i) {
+    extra[i] = SPI.transfer(0xFF);
+  }
+
+  digitalWrite(SD_CS, HIGH);
+  SPI.transfer(0xFF);
+  SPI.endTransaction();
+  return response;
+}
+
+void printBytes(const uint8_t* bytes, size_t length) {
+  for (size_t i = 0; i < length; ++i) {
+    Serial.printf("%02X", bytes[i]);
+  }
+}
+
+bool runSdHandshake() {
+  Serial.printf("SPI pins: CS=%u SCK=%u MOSI=%u MISO=%u, clock=%lu Hz\n",
+                SD_CS, SD_SCK, SD_MOSI, SD_MISO, SD_SPI_HZ);
+  Serial.println("Read-only raw SD SPI handshake");
+
+  // SD cards need at least 74 clock pulses with CS high after power-up.
+  SPI.beginTransaction(SPISettings(SD_SPI_HZ, MSBFIRST, SPI_MODE0));
+  digitalWrite(SD_CS, HIGH);
+  for (uint8_t i = 0; i < 10; ++i) {
+    SPI.transfer(0xFF);
+  }
+  SPI.endTransaction();
+
+  const uint8_t cmd0 = sendCommand(0, 0, 0x95);
+  Serial.printf("CMD0  R1=0x%02X (expected 0x01)\n", cmd0);
+  if (cmd0 != 0x01) return false;
+
+  uint8_t r7[4] = {};
+  const uint8_t cmd8 = sendCommand(8, 0x000001AA, 0x87, r7, sizeof(r7));
+  Serial.printf("CMD8  R1=0x%02X R7=", cmd8);
+  printBytes(r7, sizeof(r7));
+  Serial.println(" (expected 000001AA)");
+  if (cmd8 != 0x01 || r7[2] != 0x01 || r7[3] != 0xAA) return false;
+
+  uint8_t ocr[4] = {};
+  const uint8_t cmd58 = sendCommand(58, 0, 0x01, ocr, sizeof(ocr));
+  Serial.printf("CMD58 R1=0x%02X OCR=", cmd58);
+  printBytes(ocr, sizeof(ocr));
+  Serial.println();
+  if (cmd58 > 0x01) return false;
+
+  for (uint8_t attempt = 1; attempt <= 100; ++attempt) {
+    const uint8_t cmd55 = sendCommand(55, 0, 0x01);
+    Serial.printf("CMD55 attempt %u: R1=0x%02X\n", attempt, cmd55);
+    if (cmd55 != 0x01) return false;
+
+    const uint8_t acmd41 = sendCommand(41, 0x40000000, 0x01);
+    Serial.printf("ACMD41 attempt %u: R1=0x%02X\n", attempt, acmd41);
+    if (acmd41 == 0x00) return true;
+    if (acmd41 != 0x01) return false;
+    delay(10);
+  }
+
+  return false;
 }
 
 void setup() {
@@ -23,35 +104,26 @@ void setup() {
 
   rgb.begin();
   rgb.setBrightness(40);
-  setLed(255, 90, 0);  // Orange: testing
+  setLed(255, 90, 0);
 
   pinMode(SD_CS, OUTPUT);
   digitalWrite(SD_CS, HIGH);
   delay(1000);
-
   SPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
-  SPI.setDataMode(SPI_MODE0);
 
-  Serial.println("Starting SD card test...");
-  if (!SD.begin(SD_CS, SPI, 4000000) || SD.cardType() == CARD_NONE) {
-    Serial.println("SD card test FAILED");
-    sdFailed = true;
-    return;
-  }
-
-  Serial.printf("SD card detected: %llu MB\n", SD.cardSize() / (1024ULL * 1024ULL));
-  setLed(0, 255, 0);  // Green: card detected
+  testFailed = !runSdHandshake();
+  Serial.println(testFailed ? "RAW SD TEST FAILED" : "RAW SD TEST PASSED");
+  if (!testFailed) setLed(0, 255, 0);
 }
 
 void loop() {
-  if (!sdFailed) return;
+  if (!testFailed) return;
 
   static bool ledOn = false;
   static uint32_t changedAt = 0;
-
   if (millis() - changedAt >= 500) {
     changedAt = millis();
     ledOn = !ledOn;
-    setLed(ledOn ? 255 : 0, 0, 0);  // Flashing red: test failed
+    setLed(ledOn ? 255 : 0, 0, 0);
   }
 }

@@ -1,0 +1,92 @@
+# SD 卡诊断记录（2026-09-06）
+
+范围：USB 供电、SD-only 可行性测试；沿用现有模块与引脚。采用轻量固件调试及电路证据审查。
+用户已授权测试分支与故障排查。目标是找出初始化失败的阶段；根因尚未确认，不能作为成品验证通过。
+
+## 已执行检查
+
+- `confirmed-inspection`：当前分支 `codex/sd-card-test`，源码基线提交 `d2b0f4d`。
+- `confirmed-inspection`：COM7 是原有 CH343 设备；esptool 确认 MCU 为 ESP32-S3 rev 0.2，内置 8 MB PSRAM。
+- `confirmed-inspection`：esptool `verify_flash` 对比 0x10000 处 329920 字节与原 SD 测试固件，返回 `digest matched`。操作只校验 Flash 并复位，未烧录新固件。
+- `confirmed-inspection`：COM7 / 115200 在复位后再次捕获：
+
+```text
+[  1601][E][sd_diskio.cpp:806] sdcard_mount(): f_mount failed: (3) The physical drive cannot work
+[  2110][E][sd_diskio.cpp:126] sdSelectCard(): Select Failed
+```
+
+## 代码检查与限制
+
+- 当前映射 CS=10、MOSI=11、SCK=12、MISO=13，`SPI.begin(SCK, MISO, MOSI, CS)` 参数顺序正确。
+- 本机 Arduino-ESP32 2.0.17 的 `sd_diskio.cpp` 已有 500 ms 选卡等待及 CMD0 前首次等待失败的兼容处理；卡初始化阶段固定使用 400 kHz。
+- `(3)` 表示物理驱动器未就绪，`Select Failed` 表示选卡后的就绪检查失败。不能由这两个日志单独区分供电、线路、卡、模块或驱动时序，也不能证明文件系统正常。
+- 发现诊断配置问题：原配置 `ARDUINO_USB_CDC_ON_BOOT=1` 将应用 `Serial` 输出路由至原生 USB，而连接的是 CH343 UART。库错误可以出现在 COM7，应用日志却不可见。
+- 原配置也未启用详细日志，因此首次失败阶段的 `log_w` 等信息未显示。串口路由问题不是已确认的 SD 故障根因。
+
+## 已运行的诊断配置
+
+`platformio.ini` 新增 `sd-diagnostic`，沿用引脚与 SPI 频率，将 USB CDC 设为 0、日志等级设为 5。诊断模式还在 SPI 初始化前启用 MISO 弱上拉，分别采样 CS 高/低时的输入，再恢复原配置。默认环境不执行这段检查。
+
+- 构建：`platformio run -e sd-diagnostic`，SUCCESS。
+- 最新 RAM 19408 字节；Flash 程序 348921 字节。
+- 用户确认后烧录到 COM7：SUCCESS，写入哈希校验通过。复位后采集 UART0 日志，应用日志恢复可见。
+- 验收：COM7 出现 `Starting SD card test...` 和驱动的早期警告/错误；成功时绿灯与容量输出，失败时红闪及首个失败阶段日志。
+- 不写测试文件、不格式化卡、不启用音频或网络。写入耐久、音频及电池测试不适用于本次诊断。
+
+实际日志（GPIO 输入为逻辑电平采样，不是万用表电压测量）：
+
+```text
+SD pins: CS=10 SCK=12 MOSI=11 MISO=13
+MISO with pull-up, CS HIGH: 0
+MISO with pull-up, CS LOW: 0
+Starting SD card test...
+[  1639][W][sd_diskio.cpp:104] sdWait(): Wait Failed
+[  1643][W][sd_diskio.cpp:512] ff_sd_initialize(): sdWait fail ignored, card initialize continues
+[  1652][W][sd_diskio.cpp:516] ff_sd_initialize(): GO_IDLE_STATE failed
+[  1659][E][sd_diskio.cpp:806] sdcard_mount(): f_mount failed: (3) The physical drive cannot work
+[  2167][W][sd_diskio.cpp:104] sdWait(): Wait Failed
+[  2171][E][sd_diskio.cpp:126] sdSelectCard(): Select Failed
+SD card test FAILED
+```
+
+定位：失败在最初的 CMD0（GO_IDLE_STATE），尚未进入后续卡识别和 FAT 挂载读取。MISO 在两种 CS 状态下即使启用 ESP32 弱上拉也采样为低；不能据此单独断言模块损坏。
+
+## 仍缺少的电路证据
+
+模块输入要求为 5 V 是商家说明（`user-stated`）；实际 VCC、电平转换芯片型号、稳压输出、ESP32 端接线和导通均未测量。电路信息门为 `conditional`，不据此发布改板或旁路稳压器指示。
+
+## MISO 断开对照：已执行
+
+用户确认已按要求拔掉模块端 MISO；同一 COM7、固件与其他连接条件下复位采集：
+
+```text
+MISO with pull-up, CS HIGH: 1
+MISO with pull-up, CS LOW: 1
+[  1139][W][sd_diskio.cpp:174] sdCommand(): no token received
+[  1252][W][sd_diskio.cpp:174] sdCommand(): no token received
+[  1358][W][sd_diskio.cpp:174] sdCommand(): no token received
+[  1463][E][sd_diskio.cpp:199] sdCommand(): Card Failed! cmd: 0x00
+[  1469][W][sd_diskio.cpp:516] ff_sd_initialize(): GO_IDLE_STATE failed
+[  1476][E][sd_diskio.cpp:806] sdcard_mount(): f_mount failed: (3) The physical drive cannot work
+SD card test FAILED
+```
+
+`confirmed-inspection`：GPIO13 在外部路径断开后可以被内部弱上拉读为高；错误也从等待就绪失败转为收不到 CMD0 响应。这是断开数据回传后的预期现象。
+
+`inferred`：先前低电平与接入的模块/线路路径有关；尚不能区分模块供电不足、缓冲器或卡输出状态、接错针脚、短路等。也不能仅由这次测试证明全部 GPIO、杜邦线或模块正常/损坏。
+
+下一步补齐 ESP32 端实际针脚与六根线的照片证据，核对供电、CS、SCK、MOSI；拍照前断电并恢复 MISO。两种 CS 状态指软件驱动 GPIO10 的电平，模块 CS 引脚是否实际收到该电平仍未测量。
+
+参考：[乐鑫故障排查（SD card mount fail / Serial not printing）](https://docs.espressif.com/projects/arduino-esp32/en/latest/troubleshooting.html)；本机 Arduino core 的 `HardwareSerial.h`、`esp32-hal-log.h`、`libraries/SD/src/sd_diskio.cpp`。
+
+## 原始 SPI 命令诊断（2026-09-07）
+
+目的：绕过 `SD.begin()` 和文件系统，按顺序发送只读初始化命令 `CMD0`、`CMD8`、`CMD58`、`CMD55`、`ACMD41`，记录每一步原始 R1/R7/OCR 响应，定位卡片与模块的 SPI 握手失败点。
+
+验收值：`CMD0=0x01`；`CMD8=0x01` 且 R7 回显 `000001AA`；`CMD58<=0x01`；`CMD55=0x01`；`ACMD41` 在 100 次、约 1 秒内从 `0x01` 变为 `0x00`。任一步不符合即停止并闪烁红灯；全部通过亮绿灯。
+
+- 固定引脚：CS=10、SCK=12、MOSI=11、MISO=13。
+- 初始化时钟：400 kHz、SPI mode 0、MSB first。
+- 安全边界：仅发送初始化和状态命令，不读取数据块、不写卡、不格式化。
+- 构建：`platformio run -e sd-diagnostic`，SUCCESS；RAM 19172 字节，Flash 292761 字节。
+- 实机上传与串口测试：待执行；测试时 CH343/COM7 未被 Windows 枚举，因此不能把构建成功视为硬件通过。
