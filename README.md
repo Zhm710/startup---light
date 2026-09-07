@@ -16,7 +16,7 @@ ESP32-S3 从板载 Flash 的 LittleFS 分区读取 4 个 MP3，通过 MAX98357A 
 - 按键使用内部上拉和 40 ms 非阻塞消抖，长按不会连续切换。
 - 每个 MP3 播放结束后自动从头循环。
 - LittleFS 挂载、文件缺失或解码启动失败时停止播放并闪烁红灯。
-- 固定软件增益为 25%，由 `src/main.cpp` 中的 `AUDIO_GAIN` 控制。
+- 固定软件增益为 70%，由 `src/main.cpp` 中的 `AUDIO_GAIN` 控制。
 
 ## 接线
 
@@ -86,6 +86,7 @@ data/
 | LittleFS 镜像构建与烧录 | `passed` | 12,451,840 B 写入并通过哈希校验 |
 | 实机挂载与首曲解码启动 | `passed` | 串口输出 `LittleFS: 9322496 / 12451840 bytes used` 和 `Mode 1: /cloud.mp3` |
 | 实际扬声器声音 | `not run` | 烧录时只连接ESP32，未连接MAX98357A与扬声器 |
+| 70%软件增益实机听感 | `not run` | 当前仅更新代码，需重新烧录并连接功放后验证 |
 | 按键切换、四曲循环、故障灯 | `not run` | 需连接完整测试电路后验证 |
 
 目标板由用户确认是 ESP32-S3 N16R8；当前 PlatformIO 使用

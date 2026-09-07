@@ -10,7 +10,7 @@ constexpr uint8_t BUTTON_PIN = 4;
 constexpr uint8_t I2S_BCLK = 5;
 constexpr uint8_t I2S_LRC = 6;
 constexpr uint8_t I2S_DATA = 7;
-constexpr float AUDIO_GAIN = 0.25F;
+constexpr float AUDIO_GAIN = 0.70F;
 
 struct Mode {
   uint8_t red;
