@@ -18,12 +18,26 @@ void setLed(uint8_t red, uint8_t green, uint8_t blue) {
 }
 
 uint8_t sendCommand(uint8_t command, uint32_t argument, uint8_t crc,
-                    uint8_t* extra = nullptr, size_t extraLength = 0) {
+                    uint8_t* extra = nullptr, size_t extraLength = 0,
+                    bool waitUntilReady = true) {
   SPI.beginTransaction(SPISettings(SD_SPI_HZ, MSBFIRST, SPI_MODE0));
 
   digitalWrite(SD_CS, HIGH);
   SPI.transfer(0xFF);
   digitalWrite(SD_CS, LOW);
+
+  if (waitUntilReady) {
+    const uint32_t readyStartedAt = millis();
+    while (SPI.transfer(0xFF) != 0xFF) {
+      if (millis() - readyStartedAt >= 500) {
+        Serial.printf("Card stayed busy before CMD%u\n", command);
+        digitalWrite(SD_CS, HIGH);
+        SPI.transfer(0xFF);
+        SPI.endTransaction();
+        return 0xFF;
+      }
+    }
+  }
 
   SPI.transfer(0x40 | command);
   SPI.transfer(argument >> 24);
@@ -66,8 +80,13 @@ bool runSdHandshake() {
   }
   SPI.endTransaction();
 
-  const uint8_t cmd0 = sendCommand(0, 0, 0x95);
-  Serial.printf("CMD0  R1=0x%02X (expected 0x01)\n", cmd0);
+  uint8_t cmd0 = 0xFF;
+  for (uint8_t attempt = 1; attempt <= 5 && cmd0 != 0x01; ++attempt) {
+    cmd0 = sendCommand(0, 0, 0x95, nullptr, 0, false);
+    Serial.printf("CMD0 attempt %u: R1=0x%02X (expected 0x01)\n", attempt,
+                  cmd0);
+    delay(20);
+  }
   if (cmd0 != 0x01) return false;
 
   uint8_t r7[4] = {};

@@ -88,5 +88,26 @@ SD card test FAILED
 - 固定引脚：CS=10、SCK=12、MOSI=11、MISO=13。
 - 初始化时钟：400 kHz、SPI mode 0、MSB first。
 - 安全边界：仅发送初始化和状态命令，不读取数据块、不写卡、不格式化。
-- 构建：`platformio run -e sd-diagnostic`，SUCCESS；RAM 19172 字节，Flash 292761 字节。
-- 实机上传与串口测试：待执行；测试时 CH343/COM7 未被 Windows 枚举，因此不能把构建成功视为硬件通过。
+- 构建：`platformio run -e sd-diagnostic`，SUCCESS；最终版本 RAM 19172 字节，Flash 292929 字节。
+- 上传：CH343 恢复枚举为 COM7 后，`platformio run -e sd-diagnostic -t upload --upload-port COM7` 返回 SUCCESS，所有写入段哈希校验通过。
+
+首次原始测试将选卡后的持续低电平误认为 CMD0 响应；增加“等待 0xFF”后发现卡在 CMD0 前持续忙。根据本机 Arduino-ESP32 驱动对同类情况的处理，最终版本在 CMD0 前忽略等待失败、有限重试 5 次，后续命令仍要求卡先返回 0xFF。
+
+最终实机日志：
+
+```text
+SPI pins: CS=10 SCK=12 MOSI=11 MISO=13, clock=400000 Hz
+Read-only raw SD SPI handshake
+CMD0 attempt 1: R1=0x00 (expected 0x01)
+CMD0 attempt 2: R1=0x00 (expected 0x01)
+CMD0 attempt 3: R1=0x00 (expected 0x01)
+CMD0 attempt 4: R1=0x00 (expected 0x01)
+CMD0 attempt 5: R1=0x00 (expected 0x01)
+RAW SD TEST FAILED
+```
+
+`confirmed-inspection`：最终诊断固件已在 ESP32-S3 rev 0.2 / COM7 实机运行；卡在 400 kHz 下连续五次未对 CMD0 返回规定的空闲状态 `0x01`，因此测试尚未进入 CMD8、CMD58、CMD55 或 ACMD41。
+
+`inferred`：故障位于卡进入 SPI 模式的最早阶段，优先怀疑卡端实际 CS/MOSI/SCK、模块电平转换或 MISO 在片选有效时的返回路径。该结果不涉及 FAT32、分配单元大小或文件内容，也不能单独区分具体是哪一根线或哪颗器件。
+
+`conflict`：此前 Arduino SD 库日志曾运行到 CMD55 并得到 `0x05`，而当前原始握手稳定停在 CMD0。两次测试的上电/复位状态及软件序列不同，现阶段不能把任一结果扩展为“卡损坏”或“模块损坏”的确定结论。
