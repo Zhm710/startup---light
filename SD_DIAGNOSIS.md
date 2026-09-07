@@ -111,3 +111,48 @@ RAW SD TEST FAILED
 `inferred`：故障位于卡进入 SPI 模式的最早阶段，优先怀疑卡端实际 CS/MOSI/SCK、模块电平转换或 MISO 在片选有效时的返回路径。该结果不涉及 FAT32、分配单元大小或文件内容，也不能单独区分具体是哪一根线或哪颗器件。
 
 `conflict`：此前 Arduino SD 库日志曾运行到 CMD55 并得到 `0x05`，而当前原始握手稳定停在 CMD0。两次测试的上电/复位状态及软件序列不同，现阶段不能把任一结果扩展为“卡损坏”或“模块损坏”的确定结论。
+
+## SPI 兼容性矩阵（2026-09-07）
+
+目的：验证 `CMD55=0x05` 是否由初始化时钟、命令 CRC 或命令之间释放片选造成。测试程序全程保持只读，不读取数据块、不写卡、不格式化。
+
+变化：
+
+- 对所有命令计算完整 CRC7；串口自检得到 CMD0=`0x95`、CMD8=`0x87`，与规定值一致。
+- 分别在 400 kHz、200 kHz、100 kHz 下重新执行初始化。
+- 每轮从 CMD0 开始，并在 CMD0、CMD8、CMD58、CMD55/ACMD41 期间持续保持 CS 为低。
+- SD 路径均失败后，以 100 kHz 发送 CMD1 十次作为 MMC 行为提示；该项不替代 SD 初始化验收。
+
+构建和上传：`sd-diagnostic` 构建 SUCCESS，RAM 19172 字节，Flash 293441 字节；上传 COM7 SUCCESS，所有写入段哈希校验通过。
+
+实机结果：
+
+```text
+CRC self-check: CMD0=0x95 (95), CMD8=0x87 (87)
+
+[SD init at 400000 Hz, CS held LOW]
+CMD0=0x01, CMD8=0x01/R7=000001AA, CMD58=0x01/OCR=40FF8000
+CMD55=0x05
+
+[SD init at 200000 Hz, CS held LOW]
+CMD0=0x01, CMD8=0x01/R7=000001AA, CMD58=0x01/OCR=40FF8000
+CMD55=0x05
+
+[SD init at 100000 Hz, CS held LOW]
+CMD0=0x01, CMD8=0x01/R7=000001AA, CMD58=0x01/OCR=40FF8000
+CMD55=0x05
+
+[CMD1 fallback at 100000 Hz]
+CMD0=0x01
+CMD1 #1..#10=0x01
+
+COMPATIBILITY TEST FAILED
+```
+
+`confirmed-inspection`：CMD0、CMD8、CMD58 在三档频率均正确；CMD55 在三档频率均稳定返回 `0x05`。降低时钟、保持片选以及为全部命令提供正确 CRC 都未改变故障。CMD1 在约 100 ms 内保持空闲状态，未完成 MMC 初始化。
+
+`confirmed-primary`：本机 Arduino-ESP32 2.0.17 的 `sd_diskio.cpp` 初始化顺序同样是 CMD0、CMD59、CMD8、CMD58、CMD55/ACMD41；因此 CMD58 位于 CMD55 前不是本诊断程序独有的异常顺序。
+
+`inferred`：现有证据更偏向卡片 SPI 模式兼容性或 SD 模块信号路径问题，而非 FAT32、文件内容、SPI 初始化频率或当前片选时序。电脑能读卡仅验证电脑所用接口路径，不能单独验证该卡的 SPI 模式。
+
+下一步最小隔离测试：保持 ESP32、代码和接线不变，只换一张已知正常且不超过 32 GB 的不同品牌 microSD 卡；若仍在 CMD55 返回 `0x05`，再换 3.3 V 原生 SD 模块。未经替换对照，根因仍为 `unknown`。
