@@ -1,0 +1,9 @@
+{
+  "files.exclude": {
+    ".pio": true,
+    "tmp": true
+  },
+  "files.associations": {
+    "**/include/*.h": "cpp"
+  }
+}

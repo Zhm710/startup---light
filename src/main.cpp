@@ -1,228 +1,197 @@
 #include <Arduino.h>
-#include <Adafruit_NeoPixel.h>
-#include <AudioFileSourceLittleFS.h>
-#include <AudioGeneratorMP3.h>
-#include <AudioOutputI2S.h>
 #include <LittleFS.h>
+#include <Preferences.h>
+#include "Controls.h"
+#include "Power.h"
+#include "Factory.h"
+#include "Playback.h"
 
-constexpr uint8_t RGB_PIN = 18;
-constexpr uint16_t RGB_COUNT = 12;
-constexpr uint8_t BRIGHTNESS_TOUCH_PIN = 1;
-constexpr uint8_t VOLUME_TOUCH_PIN = 2;
-constexpr uint8_t MODE_TOUCH_PIN = 8;
-constexpr uint8_t I2S_BCLK = 5;
-constexpr uint8_t I2S_LRC = 6;
-constexpr uint8_t I2S_DATA = 7;
+namespace {
+Controls device;
+Touch pad;
+Power power;
+Factory fixture;
+Playback audio;
+Preferences prefs;
+bool nvsReady, mounted, fault, pwmReady;
+uint32_t saved, changedAt, lastTouch, lastAdc;
+int pinMv;
 
-constexpr uint8_t BRIGHTNESS_LEVELS[] = {25, 80, 180};
-constexpr float VOLUME_LEVELS[] = {0.35F, 0.70F, 1.00F};
-constexpr uint8_t LEVEL_COUNT = 3;
-constexpr uint32_t TOUCH_SETTLE_MS = 1000;
-constexpr uint32_t TOUCH_SAMPLE_MS = 20;
-constexpr uint32_t TOUCH_DEBOUNCE_MS = 50;
-
-struct Mode {
-  uint8_t red;
-  uint8_t green;
-  uint8_t blue;
-  const char* fileName;
-};
-
-struct TouchKey {
-  explicit TouchKey(uint8_t touchPin) : pin(touchPin) {}
-
-  uint8_t pin;
-  uint32_t baseline = 0;
-  uint32_t changedAt = 0;
-  bool sampled = false;
-  bool pressed = false;
-};
-
-constexpr Mode MODES[] = {
-    {255, 90, 20, "/cloud.mp3"},
-    {0, 90, 255, "/lake.mp3"},
-    {0, 190, 70, "/meadow.mp3"},
-    {155, 35, 255, "/stillbay.mp3"},
-};
-constexpr uint8_t MODE_COUNT = sizeof(MODES) / sizeof(MODES[0]);
-
-Adafruit_NeoPixel rgb(RGB_COUNT, RGB_PIN, NEO_GRB + NEO_KHZ800);
-AudioFileSourceLittleFS* audioFile = nullptr;
-AudioGeneratorMP3* decoder = nullptr;
-AudioOutputI2S* audioOutput = nullptr;
-
-uint8_t currentMode = 0;
-uint8_t brightnessLevel = 1;
-uint8_t volumeLevel = 1;
-bool storageReady = false;
-bool errorActive = false;
-bool errorLedOn = false;
-uint32_t errorChangedAt = 0;
-uint32_t touchSampledAt = 0;
-
-TouchKey brightnessTouch{BRIGHTNESS_TOUCH_PIN};
-TouchKey volumeTouch{VOLUME_TOUCH_PIN};
-TouchKey modeTouch{MODE_TOUCH_PIN};
-
-void setLed(uint8_t red, uint8_t green, uint8_t blue) {
-  rgb.fill(rgb.Color(red, green, blue));
-  rgb.show();
+void readPower(uint32_t now) {
+    lastAdc = now;
+    pinMv = analogReadMilliVolts(cfg::battery);
+    int mv = int(int64_t(pinMv)*(cfg::dividerTopK+cfg::dividerBottomK)*cfg::adcScalePermille
+                 /cfg::dividerBottomK/1000) + cfg::adcOffsetMv;
+    power.update(now, mv, digitalRead(cfg::usbN) == LOW);
 }
 
-void stopAudio() {
-  if (decoder != nullptr) {
-    decoder->stop();
-    delete decoder;
-    decoder = nullptr;
-  }
-  if (audioFile != nullptr) {
-    audioFile->close();
-    delete audioFile;
-    audioFile = nullptr;
-  }
+void save(uint32_t now, bool force) {
+    uint32_t word = device.settings.encode();
+    if (!nvsReady || saved == word || device.holding()) return;
+    if (!force && now-changedAt < cfg::saveDelayMs) return;
+    changedAt = now;
+    if (prefs.putUInt("state",word) == sizeof(word)) saved = word;
+    else Serial.println("ERR NVS save");
 }
 
-void showError(const char* message) {
-  stopAudio();
-  errorActive = true;
-  errorLedOn = true;
-  errorChangedAt = millis();
-  setLed(255, 0, 0);
-  Serial.printf("ERROR: %s\n", message);
-}
-
-bool startMode(uint8_t index) {
-  stopAudio();
-  currentMode = index;
-  const Mode& mode = MODES[currentMode];
-  setLed(mode.red, mode.green, mode.blue);
-
-  if (!storageReady || audioOutput == nullptr) {
-    showError("audio system is not ready");
-    return false;
-  }
-  if (!LittleFS.exists(mode.fileName)) {
-    showError("MP3 file is missing");
-    return false;
-  }
-
-  audioFile = new AudioFileSourceLittleFS(mode.fileName);
-  decoder = new AudioGeneratorMP3();
-  if (!decoder->begin(audioFile, audioOutput)) {
-    showError("MP3 decoder failed to start");
-    return false;
-  }
-
-  errorActive = false;
-  Serial.printf("Mode %u: %s\n", currentMode + 1, mode.fileName);
-  return true;
-}
-
-void streamAudio() {
-  if (errorActive || decoder == nullptr) return;
-
-  if (decoder->isRunning() && decoder->loop()) return;
-
-  Serial.printf("Looping: %s\n", MODES[currentMode].fileName);
-  startMode(currentMode);
-}
-
-void calibrateTouch(TouchKey& key) {
-  uint64_t total = 0;
-  for (uint8_t i = 0; i < 16; ++i) {
-    total += touchRead(key.pin);
-    delay(5);
-  }
-  key.baseline = total / 16;
-  Serial.printf("Touch GPIO%u baseline: %u\n", key.pin, key.baseline);
-}
-
-bool touched(TouchKey& key) {
-  const uint32_t value = touchRead(key.pin);
-  const uint32_t proportionalDelta = key.baseline / 4;
-  const uint32_t pressDelta = proportionalDelta > 800 ? proportionalDelta : 800;
-  const uint32_t releaseDelta = pressDelta / 2;
-  const bool sample = value > key.baseline +
-                                  (key.pressed ? releaseDelta : pressDelta);
-
-  if (!key.pressed && !sample) {
-    key.baseline = (key.baseline * 31 + value) / 32;
-  }
-  if (sample != key.sampled) {
-    key.sampled = sample;
-    key.changedAt = millis();
-  }
-  if (sample == key.pressed || millis() - key.changedAt < TOUCH_DEBOUNCE_MS) {
-    return false;
-  }
-
-  key.pressed = sample;
-  return key.pressed;
-}
-
-void updateTouches() {
-  if (millis() - touchSampledAt < TOUCH_SAMPLE_MS) return;
-  touchSampledAt = millis();
-
-  if (touched(brightnessTouch)) {
-    brightnessLevel = (brightnessLevel + 1) % LEVEL_COUNT;
-    rgb.setBrightness(BRIGHTNESS_LEVELS[brightnessLevel]);
-    if (!errorActive) {
-      const Mode& mode = MODES[currentMode];
-      setLed(mode.red, mode.green, mode.blue);
+void info() {
+    Serial.printf("GEN1 bench1 flash=%u psram=%u fs=%d nvs=%d pwm=%d battery_profile=%d motor=%d\n",
+                  ESP.getFlashChipSize(), ESP.getPsramSize(), mounted, nvsReady, pwmReady,
+                  power.calibrated(), cfg::motorQualified);
+    if (!mounted) return;
+    for (auto &m : cfg::modes) {
+        File f = LittleFS.open(m.file,"r");
+        Serial.printf("%s bytes=%u\n",m.file,f ? unsigned(f.size()) : 0u);
     }
-    Serial.printf("Brightness: %u / 255\n", BRIGHTNESS_LEVELS[brightnessLevel]);
-  }
-
-  if (touched(volumeTouch)) {
-    volumeLevel = (volumeLevel + 1) % LEVEL_COUNT;
-    if (audioOutput != nullptr) audioOutput->SetGain(VOLUME_LEVELS[volumeLevel]);
-    Serial.printf("Volume: %.0f%%\n", VOLUME_LEVELS[volumeLevel] * 100);
-  }
-
-  if (touched(modeTouch)) {
-    startMode((currentMode + 1) % MODE_COUNT);
-  }
 }
 
-void blinkError() {
-  if (!errorActive || millis() - errorChangedAt < 250) return;
-  errorChangedAt = millis();
-  errorLedOn = !errorLedOn;
-  setLed(errorLedOn ? 255 : 0, 0, 0);
+void processLine(const char *line, uint32_t now) {
+    bool idle = device.idle() && !pad.down;
+    Reply result = fixture.command(line,now,idle,power.blocked);
+    switch (result) {
+        case Reply::Ignored: break;
+        case Reply::Busy: Serial.println("ERR standby and power required"); break;
+        case Reply::Entered:
+            fault = false;
+            Serial.println("FACTORY ready");
+            break;
+        case Reply::Info: info(); break;
+        case Reply::Read:
+            Serial.printf("raw=%u base=%u ready=%d touch=%d adc_mV=%d est_mV=%d filtered_mV=%d usb=%d full_est=%d track=%d samples=%u\n",
+                          pad.raw, pad.base, pad.ready(), pad.down, pinMv, power.mv,
+                          power.filtered, power.usb, power.full, audio.current, audio.samples());
+            break;
+        case Reply::Started: Serial.printf("COMMAND %s\n", line); break;
+        case Reply::Stopped: Serial.println("OFF"); break;
+        case Reply::Locked: Serial.println("LOCKED motor"); break;
+        case Reply::Bad: Serial.println("ERR command, outputs off"); break;
+        case Reply::Exit: Serial.println("FACTORY exit"); break;
+    }
 }
+
+void pollConsole(uint32_t now) {
+    static char line[40];
+    static size_t len = 0;
+    static bool bad = false;
+    for (int n=0; n<40 && Serial.available(); ++n) {
+        int ch = Serial.read();
+        if (ch=='\n' || ch=='\r') {
+            if (len || bad) {
+                line[len] = 0;
+                processLine(bad ? "INVALID" : line, now);
+                bad = false;
+                len = 0;
+                return;
+            }
+        } else if (ch<32 || ch>126 || len+1>=sizeof(line)) bad = true;
+        else line[len++] = char(ch);
+    }
+}
+
+void lamp(const Scene &s) {
+    for (int i=0; i<3; ++i) {
+        uint32_t duty = uint64_t(s.rgb[i])*power.scale*cfg::ledCap/1000000;
+        ledcWrite(i, duty);
+    }
+}
+
+void drive(uint32_t now) {
+    Scene s = device.scene;
+    bool motor = device.active();
+    bool white = power.white(now);
+    int track = (motor || device.phase == Phase::Closing) ? s.song : Playback::silent;
+    if (fixture.enabled) {
+        s = Scene{};
+        motor = false;
+        white = false;
+        track = Playback::silent;
+        switch (fixture.test) {
+            case Test::Red: s.rgb[0]=1000; break;
+            case Test::Green: s.rgb[1]=1000; break;
+            case Test::Blue: s.rgb[2]=1000; break;
+            case Test::White: white = true; break;
+            case Test::Left: track = Playback::left; s.volume=500; break;
+            case Test::Right: track = Playback::right; s.volume=500; break;
+            case Test::Motor: motor = true; break;
+            case Test::Mode:
+                track = fixture.mode;
+                for (int i=0; i<3; ++i) s.rgb[i]=cfg::modes[track].color[i]*500/255;
+                s.volume=500;
+                break;
+            case Test::Off: break;
+        }
+    } else if (fault && device.phase == Phase::Standby && !power.blocked) {
+        s.rgb[0] = now%1000 < 150 ? 250 : 0;
+    }
+    bool running = track != Playback::silent || motor || fixture.test != Test::Off;
+    digitalWrite(cfg::powerMode, running);
+    digitalWrite(cfg::white, white);
+    if (!motor) digitalWrite(cfg::motor, LOW);
+    if (!audio.play(track, s.volume*power.scale/1000, now, mounted) || (!pwmReady && running)) {
+        digitalWrite(cfg::motor, LOW);
+        audio.stop();
+        lamp(Scene{});
+        digitalWrite(cfg::powerMode, LOW);
+        fixture.exit();
+        device.abort(pad.down);
+        fault = true;
+        Serial.printf("ERR playback or PWM track=%d, standby\n",track);
+        return;
+    }
+    digitalWrite(cfg::motor, cfg::motorQualified && motor && !power.blocked);
+    lamp(s);
+}
+} // namespace
 
 void setup() {
-  Serial.begin(115200);
-
-  rgb.begin();
-  rgb.setBrightness(BRIGHTNESS_LEVELS[brightnessLevel]);
-  setLed(255, 90, 0);
-
-  Serial.println("Keep hands away while touch keys calibrate...");
-  delay(TOUCH_SETTLE_MS);
-  calibrateTouch(brightnessTouch);
-  calibrateTouch(volumeTouch);
-  calibrateTouch(modeTouch);
-
-  storageReady = LittleFS.begin(false, "/littlefs", 10, "littlefs");
-  if (!storageReady) {
-    showError("LittleFS mount failed");
-    return;
-  }
-
-  Serial.printf("LittleFS: %u / %u bytes used\n",
-                static_cast<unsigned>(LittleFS.usedBytes()),
-                static_cast<unsigned>(LittleFS.totalBytes()));
-
-  audioOutput = new AudioOutputI2S();
-  audioOutput->SetPinout(I2S_BCLK, I2S_LRC, I2S_DATA);
-  audioOutput->SetGain(VOLUME_LEVELS[volumeLevel]);
-  startMode(0);
+    for (uint8_t pin : {cfg::motor, cfg::amp, cfg::white, cfg::powerMode}) {
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, LOW);
+    }
+    pwmReady = true;
+    for (int i=0; i<3; ++i) {
+        if (!ledcSetup(i,cfg::pwmHz,cfg::pwmBits)) pwmReady = false;
+        ledcWrite(i,0);
+        ledcAttachPin(cfg::rgb[i],i);
+    }
+    pinMode(cfg::usbN, INPUT);
+    analogSetPinAttenuation(cfg::battery,ADC_11db);
+    Serial.begin(cfg::baud);
+    nvsReady = prefs.begin("light-gen1",false);
+    if (nvsReady) device.settings.restore(prefs.getUInt("state",0));
+    saved = device.settings.encode();
+    mounted = LittleFS.begin(false, "/littlefs", 5, "littlefs");
+    readPower(millis());
+    info();
+    Serial.println("STANDBY");
 }
 
 void loop() {
-  updateTouches();
-  blinkError();
-  streamAudio();
+    uint32_t now = millis();
+    if (now-lastAdc >= cfg::adcPeriodMs) readPower(now);
+    if (now-lastTouch >= cfg::sampleMs) {
+        lastTouch = now;
+        pad.sample(now,touchRead(cfg::touch));
+        if (!pad.ready()) device.cancelTouch(false);
+    }
+    bool testing = fixture.enabled;
+    if (fixture.tick(now,power.blocked)) Serial.println(fixture.enabled ? "TEST done" : "FACTORY exit");
+    pollConsole(now);
+    bool stoppedLow = false;
+    if (testing || fixture.enabled) {
+        device.cancelTouch(pad.down);
+    } else {
+        auto previous = device.phase;
+        uint32_t value = device.settings.encode();
+        device.tick(now,pad.down,power.blocked);
+        if (device.active()) fault = false;
+        if (device.settings.encode() != value || device.holding()) changedAt = now;
+        bool stopping = previous != device.phase &&
+                        (device.phase == Phase::Closing || device.phase == Phase::Low);
+        stoppedLow = device.phase == Phase::Low && stopping;
+        if (!stoppedLow) save(now,stopping);
+    }
+    drive(now);
+    if (stoppedLow) save(now,true);
+    delay(audio.current == Playback::silent ? 5 : 1);
 }

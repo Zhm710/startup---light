@@ -1,125 +1,29 @@
-# ESP32 灯光 + 白噪音 Demo
+# Startup Light 第一代固件
 
-VIN供电与SD卡SPI排障复盘见 [ENGINEERING_NOTES.md](ENGINEERING_NOTES.md)。
+当前工程对应 ESP32-S3 单触摸主板。请先看 [第一代固件与测试说明](docs/testing/GEN1_CN.md) 和 [参数配置](include/ProductConfig.h)。当前为台架验证版，马达锁定，电池阈值未标定。不要直接用于锂电池整机或下单烧录。
 
-ESP32-S3 从板载 Flash 的 LittleFS 分区读取 4 个 MP3，通过 MAX98357A 和
-8 Ω / 3 W 扬声器循环播放。三个电容触控键分别调节灯环亮度、播放音量和
-声光组合；5 V 减速马达随整机上电恒速运行。本版本不再依赖 microSD 卡。
+## 代码入口
 
-## 四种组合
+在 VS Code 左侧展开 **include** 查看全部五个头文件。各模块直接在头文件中定义，主程序负责初始化硬件并调用这些模块。
 
-| 模式 | RGB 灯环 | Flash 文件 |
-| --- | --- | --- |
-| 1（开机默认） | 橙色 | `/cloud.mp3` |
-| 2 | 蓝色 | `/lake.mp3` |
-| 3 | 绿色 | `/meadow.mp3` |
-| 4 | 紫色 | `/stillbay.mp3` |
-
-- GPIO1、GPIO2、GPIO8 使用 ESP32-S3 原生电容触摸检测；上电1秒后自动校准，校准时不要触摸感应片。
-- 每个触控键只在一次触摸的按下沿切换一次，持续按住不会连续切换。
-- 亮度为25/80/180（满量程255），开机默认中档80。
-- 音量为35%/70%/100%，开机默认中档70%。
-- 每个 MP3 播放结束后自动从头循环。
-- LittleFS 挂载、文件缺失或解码启动失败时停止播放并闪烁红灯。
-
-## 接线
-
-### MAX98357A
-
-| MAX98357A | ESP32-S3 |
+| 文件 | 主要内容 |
 | --- | --- |
-| `VCC` | `VIN/5V` |
-| `GND` | `GND` |
-| `BCLK` | `GPIO5` |
-| `LRC` / `WS` | `GPIO6` |
-| `DIN` | `GPIO7` |
-| `SD` | 不接 |
-| `GAIN` | 不接，使用模块默认增益 |
-| `SPK+`、`SPK-` | 8 Ω / 3 W 扬声器两端 |
+| [src/main.cpp](src/main.cpp) | 从 setup 和 loop 开始看。这里连接触摸采样、串口、灯光、马达输出与设置保存 |
+| [include/ProductConfig.h](include/ProductConfig.h) | 引脚、四首音乐及灯色、手势时长、实测参数和输出限制 |
+| [include/Controls.h](include/Controls.h) | 触摸识别、情景切换、亮度音量、渐变和记忆编码 |
+| [include/Playback.h](include/Playback.h) | 双声道 I²S 输出、曲目循环和左右声道测试音 |
+| [include/Power.h](include/Power.h) | 电压滤波、低电停机与恢复、USB 和指示灯 |
+| [include/Factory.h](include/Factory.h) | 串口诊断命令、测试时限和退出条件 |
 
-`SPK-` 不是地，扬声器任何一端都不能接 ESP32 的 `GND`。VIN 作为5V输出
-仅适用于开发板由USB供电且板上 `IN-OUT` 0 Ω连接已接通的当前硬件状态；不要
-同时从外部向VIN输入另一路5V。
+[platformio.ini](platformio.ini) 指定 Arduino 框架和 ESP8266Audio 依赖。MP3 解码由 ESP8266Audio 提供。LittleFS、Preferences 和底层外设驱动随开发框架提供。
 
-### 电容触控与 RGB 灯环
+## 测试、音乐与硬件
 
-| 部件 | 接法 |
-| --- | --- |
-| 亮度触摸片 | `GPIO1` |
-| 音量触摸片 | `GPIO2` |
-| 声光组合触摸片 | `GPIO8` |
-| 灯环 `S` | `GPIO18`，建议串联330–470 Ω电阻 |
-| 灯环 `V` | 3.3–5.5 V电源正极；本Demo建议使用5 V |
-| 灯环 `G` | `GND`，必须与ESP32共地 |
+- [台架测试说明](docs/testing/GEN1_CN.md) 记录构建命令、工厂测试入口和未验证事项。[本机测试](test/host.cpp) 可离线验证控制逻辑。
+- [原曲清单](audio/README.md) 对应 audio/source-wav 下的 WAV。[音频转换工具](tools/encode_audio.py) 生成 data 下的四首 MP3。应用和音频分区分别构建，见 [分区表](partitions.csv)。
+- 硬件资料单独保存在本地工程。交接记录位于 `work/pcb-design-handoff.md`，最新修订在最前面。白灯规格书位于 `docs/hardware/GL0603UW01.pdf`。
+- VS Code 的[项目设置](.vscode/settings.json)隐藏 .pio 构建缓存和 tmp 临时目录。它们仍保留在本地。
 
-灯环为 `HS-F12PA`，共12颗WS2812RGB灯珠，使用一根串行信号线。
-程序使用 `NEO_GRB + NEO_KHZ800`，全环同步显示颜色。三个感应片分别使用
-一根尽量短的导线直接连接ESP32-S3；感应片之间留出间距，不要接5 V或GND。
-不要在带电状态下插拔灯环。
+## 旧版资料
 
-### 5 V减速马达与电源
-
-马达固定全速且上电即转，因此不占用GPIO，也不需要写入固件控制：
-
-| 部件 | 接法 |
-| --- | --- |
-| 电源模块5 V输出 | 分别接ESP32 `VIN`、MAX98357A `VCC`、灯环 `V`、马达正极 |
-| 电源模块GND | 分别接ESP32、功放、灯环和马达负极，所有模块共地 |
-| 马达两端 | 并联100 nF陶瓷电容，电容无极性 |
-| 马达续流二极管 | 反向并联；阴极（有色环端）接马达正极，阳极接马达负极 |
-| 5 V总线附近 | 建议并联470–1000 µF、耐压不低于10 V的电解电容 |
-
-马达和音频功放从5 V输出端分别走线，避免马达电流经过ESP32或功放的细地线。
-“5 V、300 rpm”不能确定堵转电流；接入最终电源模块前必须确认马达堵转电流，
-并保证马达、灯环、功放和ESP32同时工作的峰值总电流低于电源模块额定输出。
-
-## 内部 Flash 文件
-
-`data/` 中保存用于烧录的单声道 MP3：
-
-```text
-data/
-├─ cloud.mp3
-├─ lake.mp3
-├─ meadow.mp3
-└─ stillbay.mp3
-```
-
-四个文件合计 9,293,184 字节。`partitions.csv` 取消 OTA 双分区，分配：
-
-- 程序分区：4,194,304 字节；
-- LittleFS：12,451,840 字节；
-- 当前实机挂载报告：已用 9,322,496 字节。
-
-源 WAV 由 Git LFS 保存在 `audio/source-wav/`。运行时 MP3 建议保持单声道、
-32 kHz、96 kbit/s。文件名区分大小写。
-
-## 构建与烧录
-
-```powershell
-& 'C:\Users\hengm\.platformio\penv\Scripts\platformio.exe' run
-& 'C:\Users\hengm\.platformio\penv\Scripts\platformio.exe' run --target upload --upload-port COM7
-& 'C:\Users\hengm\.platformio\penv\Scripts\platformio.exe' run --target uploadfs --upload-port COM7
-```
-
-固件和音频分区分别烧录。`uploadfs` 会整体覆盖 LittleFS 音频分区；程序使用
-`LittleFS.begin(false)`，挂载失败时不会自动格式化并清空音频。取消 OTA 后，
-固件更新通过 USB 进行。
-
-## 当前验证证据
-
-| 项目 | 状态 | 证据 |
-| --- | --- | --- |
-| 四个 MP3 从 SD 复制 | `passed` | 源文件与工作区副本 SHA-256 一致 |
-| 固件构建 | `passed` | 三触控版本：RAM 19,540 B；程序 455,157 B |
-| LittleFS 镜像构建与烧录 | `passed` | 12,451,840 B 写入并通过哈希校验 |
-| 实机挂载与首曲解码启动 | `passed` | 串口输出 `LittleFS: 9322496 / 12451840 bytes used` 和 `Mode 1: /cloud.mp3` |
-| 实际扬声器声音 | `not run` | 烧录时只连接ESP32，未连接MAX98357A与扬声器 |
-| 旧版100%软件增益固件烧录 | `passed` | 固件已写入COM7并通过哈希校验 |
-| 三档音量、三档亮度、三触控 | `not run` | 需烧录并结合实际外壳校准触摸灵敏度 |
-| 马达、灯环、功放同时工作 | `not run` | 需先确认堵转电流，再验证5 V压降、重启、噪声和温升 |
-| 12灯灯环、四曲循环、故障灯 | `not run` | 需连接完整测试电路后验证 |
-
-目标板由用户确认是 ESP32-S3 N16R8；当前 PlatformIO 使用
-`esp32-s3-devkitc-1` 兼容定义、16 MB Flash与8 MB PSRAM配置。MP3解码使用固定
-的官方 ESP8266Audio `2.0.0` 标签，以兼容 Arduino-ESP32 2.0.17 的旧I²S驱动。
+旧三触摸 Demo 可在 Git 历史的 `e99a354` 中查看。本地历史说明位于 `docs/project/LEGACY_THREE_TOUCH_CN.md`，早期 KiCad 资料位于 `hardware/startup-light-controller/archive/`。旧版接线、供电和验证结果不适用于第一代单触摸主板。
