@@ -5,10 +5,10 @@
   "status": "user-exported prototype snapshot; not a production approval",
   "files": [
     {
-      "path": "mainboard/Gerber_PCB1_2026-12-21.zip",
-      "bytes": 145070,
-      "sha256": "d135a238c6ebbc30cdf739d2c1a78162a4b25816ac1474e26807ecf2acf8f910",
-      "source": "Gerber_PCB1_2026-12-21.zip"
+      "path": "mainboard/Gerber_PCB1_2026-12-22.zip",
+      "bytes": 145796,
+      "sha256": "67afa4f3dc366832dcd51da7613a959ee804b184e5e8f7df4b4e7309432a9fa1",
+      "source": "Gerber_PCB1_2026-12-22.zip"
     },
     {
       "path": "mainboard/BOM_Board1_Schematic1_2026-12-21.xlsx",
@@ -58,5 +58,7 @@
       "sha256": "7c8167352140d7ada081e8b003982b5ba5e1f6ea31d57d343f483b564065f41d",
       "source": "PDF_startup - light_2026-12-21.zip/SCH_Schematic2_2026-12-21.pdf"
     }
-  ]
+  ],
+  "updated_at": "2026-12-22T01:40:04.882140+11:00",
+  "update_note": "Mainboard Gerber replaced with 2026-12-22 export; daughterboard unchanged. Mainboard CPL dated 2026-12-21 is stale: CN2 moved 10 mil (0.254 mm) in Y; re-export CPL before assembly."
 }

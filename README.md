@@ -22,7 +22,7 @@
 
 - [台架测试说明](docs/testing/GEN1_CN.md) 记录构建命令、工厂测试入口和未验证事项。[本机测试](test/host.cpp) 可离线验证控制逻辑。
 - [原曲清单](audio/README.md) 对应 audio/source-wav 下的 WAV。[音频转换工具](tools/encode_audio.py) 生成 data 下的四首 MP3。应用和音频分区分别构建，见 [分区表](partitions.csv)。
-- 最新两板 Gerber、BOM、坐标表和原理图 PDF 见 [2026-12-21 硬件存档](hardware/gen1/2026-12-21/README.md)。可编辑 EDA 工程尚未纳入该存档。本地交接记录位于 `work/pcb-design-handoff.md`，最新修订在最前面。
+- 两板 Gerber、BOM、坐标表和原理图 PDF 见 [硬件存档（主板Gerber更新至2026-12-22）](hardware/gen1/2026-12-21/README.md)。主板CN2位置发生变化，旧坐标表待重新导出；副板未变。可编辑 EDA 工程尚未纳入该存档。本地交接记录位于 `work/pcb-design-handoff.md`，最新修订在最前面。
 - VS Code 的[项目设置](.vscode/settings.json)隐藏 .pio 构建缓存和 tmp 临时目录。它们仍保留在本地。
 
 ## 旧版资料
