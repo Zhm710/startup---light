@@ -19,6 +19,8 @@ public:
         return false;
     }
     Reply command(const char *line, uint32_t now, bool idle, bool blocked) {
+        // Keep diagnostics accessible even if no usable pack voltage is present.
+        if (!enabled && !strcmp(line,"BATTERY_READ")) return Reply::Read;
         if (!enabled) {
             if (strcmp(line,"FACTORY ENTER")) return Reply::Ignored;
             if (!idle || blocked) return Reply::Busy;
@@ -31,6 +33,7 @@ public:
         if (!strcmp(line,"INFO") || !strcmp(line,"SELF_TEST")) return Reply::Info;
         if (!strcmp(line,"TOUCH_READ") || !strcmp(line,"USB_STATUS") ||
             !strcmp(line,"BATTERY_READ")) return Reply::Read;
+        if (test==Test::Motor && !strcmp(line,"MOTOR_TEST")) return Reply::Busy;
         test = Test::Off;
         if (!strcmp(line,"OFF")) return Reply::Stopped;
         started = now;
@@ -43,7 +46,7 @@ public:
             test = line[6]=='L' ? Test::Left : Test::Right;
             duration = cfg::toneMs;
         } else if (!strcmp(line,"MOTOR_TEST")) {
-            if (!cfg::motorQualified) return Reply::Locked;
+            if (!cfg::motorEnabled) return Reply::Locked;
             test = Test::Motor;
             duration = cfg::motorTestMs;
         } else if (!strncmp(line,"MODE_",5) && line[5]>='1' && line[5]<'1'+cfg::count && !line[6]) {

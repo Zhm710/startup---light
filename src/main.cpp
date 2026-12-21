@@ -4,6 +4,7 @@
 #include "Controls.h"
 #include "Power.h"
 #include "Factory.h"
+#include "Motor.h"
 #include "Playback.h"
 
 namespace {
@@ -23,6 +24,7 @@ void readPower(uint32_t now) {
     int mv = int(int64_t(pinMv)*(cfg::dividerTopK+cfg::dividerBottomK)*cfg::adcScalePermille
                  /cfg::dividerBottomK/1000) + cfg::adcOffsetMv;
     power.update(now, mv, digitalRead(cfg::usbN) == LOW);
+    if (power.blocked) digitalWrite(cfg::motor, LOW);
 }
 
 void save(uint32_t now, bool force) {
@@ -35,9 +37,9 @@ void save(uint32_t now, bool force) {
 }
 
 void info() {
-    Serial.printf("GEN1 bench1 flash=%u psram=%u fs=%d nvs=%d pwm=%d battery_profile=%d motor=%d\n",
+    Serial.printf("GEN1 sample2 flash=%u psram=%u fs=%d nvs=%d pwm=%d battery_profile=trial motor_enabled=%d\n",
                   ESP.getFlashChipSize(), ESP.getPsramSize(), mounted, nvsReady, pwmReady,
-                  power.calibrated(), cfg::motorQualified);
+                  cfg::motorEnabled);
     if (!mounted) return;
     for (auto &m : cfg::modes) {
         File f = LittleFS.open(m.file,"r");
@@ -47,19 +49,20 @@ void info() {
 
 void processLine(const char *line, uint32_t now) {
     bool idle = device.idle() && !pad.down;
-    Reply result = fixture.command(line,now,idle,power.blocked);
+    Reply result = fixture.command(line,now,idle,!power.canStart());
     switch (result) {
         case Reply::Ignored: break;
-        case Reply::Busy: Serial.println("ERR standby and power required"); break;
+        case Reply::Busy: Serial.println("ERR busy or power unavailable"); break;
         case Reply::Entered:
             fault = false;
             Serial.println("FACTORY ready");
             break;
         case Reply::Info: info(); break;
         case Reply::Read:
-            Serial.printf("raw=%u base=%u ready=%d touch=%d adc_mV=%d est_mV=%d filtered_mV=%d usb=%d full_est=%d track=%d samples=%u\n",
+            Serial.printf("raw=%u base=%u ready=%d touch=%d adc_mV=%d est_mV=%d filtered_mV=%d usb=%d full_est=%d track=%d samples=%u blocked=%d invalid=%d scale=%d motor_pin=%d\n",
                           pad.raw, pad.base, pad.ready(), pad.down, pinMv, power.mv,
-                          power.filtered, power.usb, power.full, audio.current, audio.samples());
+                          power.filtered, power.usb, power.full, audio.current, audio.samples(),
+                          power.blocked, power.invalid, power.scale, digitalRead(cfg::motor));
             break;
         case Reply::Started: Serial.printf("COMMAND %s\n", line); break;
         case Reply::Stopped: Serial.println("OFF"); break;
@@ -97,12 +100,11 @@ void lamp(const Scene &s) {
 
 void drive(uint32_t now) {
     Scene s = device.scene;
-    bool motor = device.active();
+    const bool motor = motorOutput(device,fixture,power);
     bool white = power.white(now);
-    int track = (motor || device.phase == Phase::Closing) ? s.song : Playback::silent;
+    int track = (device.active() || device.phase == Phase::Closing) ? s.song : Playback::silent;
     if (fixture.enabled) {
         s = Scene{};
-        motor = false;
         white = false;
         track = Playback::silent;
         switch (fixture.test) {
@@ -112,7 +114,7 @@ void drive(uint32_t now) {
             case Test::White: white = true; break;
             case Test::Left: track = Playback::left; s.volume=500; break;
             case Test::Right: track = Playback::right; s.volume=500; break;
-            case Test::Motor: motor = true; break;
+            case Test::Motor: break;
             case Test::Mode:
                 track = fixture.mode;
                 for (int i=0; i<3; ++i) s.rgb[i]=cfg::modes[track].color[i]*500/255;
@@ -138,7 +140,7 @@ void drive(uint32_t now) {
         Serial.printf("ERR playback or PWM track=%d, standby\n",track);
         return;
     }
-    digitalWrite(cfg::motor, cfg::motorQualified && motor && !power.blocked);
+    if (motor) digitalWrite(cfg::motor, HIGH);
     lamp(s);
 }
 } // namespace
@@ -175,7 +177,10 @@ void loop() {
         if (!pad.ready()) device.cancelTouch(false);
     }
     bool testing = fixture.enabled;
-    if (fixture.tick(now,power.blocked)) Serial.println(fixture.enabled ? "TEST done" : "FACTORY exit");
+    if (fixture.tick(now,!power.canStart())) {
+        digitalWrite(cfg::motor, LOW);
+        Serial.println(fixture.enabled ? "TEST done" : "FACTORY exit");
+    }
     pollConsole(now);
     bool stoppedLow = false;
     if (testing || fixture.enabled) {
@@ -183,12 +188,16 @@ void loop() {
     } else {
         auto previous = device.phase;
         uint32_t value = device.settings.encode();
-        device.tick(now,pad.down,power.blocked);
+        // Invalid sensing cancels automatic restart. Low voltage alone retains the scene.
+        if (power.invalid) device.abort(pad.down);
+        const bool inhibit = power.blocked || (device.phase == Phase::Standby && !power.canStart());
+        device.tick(now,pad.down,inhibit);
         if (device.active()) fault = false;
         if (device.settings.encode() != value || device.holding()) changedAt = now;
         bool stopping = previous != device.phase &&
                         (device.phase == Phase::Closing || device.phase == Phase::Low);
         stoppedLow = device.phase == Phase::Low && stopping;
+        if (stopping) digitalWrite(cfg::motor, LOW);
         if (!stoppedLow) save(now,stopping);
     }
     drive(now);

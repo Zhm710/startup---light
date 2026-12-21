@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "archived_at": "2026-12-21T16:12:30.650847+11:00",
+  "firmware": "GEN1 sample2",
+  "status": "user-exported prototype snapshot; not a production approval",
+  "files": [
+    {
+      "path": "mainboard/Gerber_PCB1_2026-12-21.zip",
+      "bytes": 145070,
+      "sha256": "d135a238c6ebbc30cdf739d2c1a78162a4b25816ac1474e26807ecf2acf8f910",
+      "source": "Gerber_PCB1_2026-12-21.zip"
+    },
+    {
+      "path": "mainboard/BOM_Board1_Schematic1_2026-12-21.xlsx",
+      "bytes": 37011,
+      "sha256": "454fc37f455e9494e47e78cb21d500b3b1e2ce5a420f2c7172f5d55607240dc6",
+      "source": "BOM_Board1_Schematic1_2026-12-21.xlsx"
+    },
+    {
+      "path": "mainboard/PickAndPlace_PCB1_2026_12_21.xlsx",
+      "bytes": 14276,
+      "sha256": "a0f75ab91b2b43f8841154769fc696b77192584ef28cddb1969be48cb34a6e77",
+      "source": "PickAndPlace_PCB1_2026_12_21.xlsx"
+    },
+    {
+      "path": "daughterboard/Gerber_PCB1_1_2026-12-21.zip",
+      "bytes": 34287,
+      "sha256": "f72434058431550b420ccaba81c45422fc47f081b9dac5e72eb4dfc05186759f",
+      "source": "Gerber_PCB1_1_2026-12-21.zip"
+    },
+    {
+      "path": "daughterboard/BOM_Board2_Schematic2_2026-12-21.xlsx",
+      "bytes": 34452,
+      "sha256": "1ef4d46cb26f87a9a019490be23c6d7244a86eb109766a56b0cbc786cb3ec96d",
+      "source": "BOM_Board2_Schematic2_2026-12-21.xlsx"
+    },
+    {
+      "path": "daughterboard/PickAndPlace_PCB1_1_2026_12_21.xlsx",
+      "bytes": 7867,
+      "sha256": "d0c01aef3b1ff4d42910f1e97512019fd602c1955c9e10605910c81c9bb4a343",
+      "source": "PickAndPlace_PCB1_1_2026_12_21.xlsx"
+    },
+    {
+      "path": "schematics/PDF_startup - light_2026-12-21.zip",
+      "bytes": 400829,
+      "sha256": "755fc0784b80181847998f45236c17584b29c4bb2a992797cfb904a0a40febe3",
+      "source": "PDF_startup - light_2026-12-21.zip"
+    },
+    {
+      "path": "mainboard/SCH_Schematic1_2026-12-21.pdf",
+      "bytes": 333878,
+      "sha256": "28a63446b7ba121b411aa40664fb0c7800a443c09217748c805e378fa600b253",
+      "source": "PDF_startup - light_2026-12-21.zip/SCH_Schematic1_2026-12-21.pdf"
+    },
+    {
+      "path": "daughterboard/SCH_Schematic2_2026-12-21.pdf",
+      "bytes": 66661,
+      "sha256": "7c8167352140d7ada081e8b003982b5ba5e1f6ea31d57d343f483b564065f41d",
+      "source": "PDF_startup - light_2026-12-21.zip/SCH_Schematic2_2026-12-21.pdf"
+    }
+  ]
+}

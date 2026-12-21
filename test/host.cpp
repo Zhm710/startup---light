@@ -4,6 +4,7 @@
 #include "Controls.h"
 #include "Power.h"
 #include "Factory.h"
+#include "Motor.h"
 
 static int checks;
 #define CHECK(x) do { ++checks; if (!(x)) { printf("FAIL line %d: %s\n",__LINE__,#x); exit(1); } } while (0)
@@ -94,9 +95,6 @@ static void memory() {
 
 static void battery() {
     // Arbitrary test units. Never use these for a real cell.
-    Power bench;
-    bench.update(1,0,true);
-    CHECK(!bench.calibrated() && !bench.blocked && !bench.full);
     Power p({100,150,180,200, 200,200,500,300,1000});
     Controls d=awake();
     d.settings.level=640;
@@ -119,7 +117,7 @@ static void battery() {
     for (int t=4900; t<=8500; t+=100) p.update(t,210,false);
     CHECK(p.blocked);
     for (int t=8600; t<=9000; t+=100) p.update(t,210,true);
-    CHECK(p.blocked);
+    CHECK(!p.blocked && p.scale==1000);
     p.update(9100,210,true);
     d.tick(9100,false,p.blocked);
     d.tick(10100,false,p.blocked);
@@ -146,7 +144,7 @@ static void touchAndFixture() {
     CHECK(f.command("FACTORY ENTER",3,true,false)==Reply::Entered);
     CHECK(f.command("MODE_4",5,true,false)==Reply::Started && f.mode==3);
     CHECK(f.command("MODE_5",6,true,false)==Reply::Bad && f.test==Test::Off);
-    CHECK(f.command("MOTOR_TEST",7,true,false)==(cfg::motorQualified?Reply::Started:Reply::Locked));
+    CHECK(f.command("MOTOR_TEST",7,true,false)==Reply::Started);
     f.command("AUDIO_LEFT",8,true,false);
     CHECK(f.test==Test::Left && !f.tick(9,false));
     CHECK(f.tick(8+cfg::toneMs,false) && f.test==Test::Off);
@@ -200,11 +198,163 @@ static void interruptions() {
     p.update(9700,180,false);
     CHECK(!p.full);
 }
+static void motorAndPower() {
+    Power p;
+    Factory f;
+    Controls d;
+    CHECK(cfg::motor==8 && !motorOutput(d,f,p));
+    Controls running=awake();
+    CHECK(!motorOutput(running,f,p));
+    p.update(0,3800,false);
+    CHECK(!motorOutput(d,f,p));
+    tap(d,100);
+    CHECK(motorOutput(d,f,p));
+    tap(d,1500);
+    d.tick(1900,false,false);
+    CHECK(d.phase==Phase::Changing && motorOutput(d,f,p));
+    p.update(2000,3800,true);
+    CHECK(motorOutput(d,f,p));
+    tap(d,3000,2000);
+    CHECK(d.settings.level==700 && motorOutput(d,f,p));
+    p.update(5100,3800,false);
+    CHECK(motorOutput(d,f,p));
+    tap(d,5200);
+    tap(d,5400);
+    CHECK(d.phase==Phase::Closing && !motorOutput(d,f,p));
+    d.tick(6500,false,false);
+    CHECK(d.idle() && !motorOutput(d,f,p));
+
+    CHECK(f.command("FACTORY ENTER",6600,true,false)==Reply::Entered);
+    CHECK(f.command("MODE_2",6650,true,false)==Reply::Started && !motorOutput(d,f,p));
+    CHECK(f.command("MOTOR_TEST",6700,true,false)==Reply::Started && motorOutput(d,f,p));
+    CHECK(f.command("MOTOR_TEST",6800,true,false)==Reply::Busy);
+    CHECK(!f.tick(6999,false) && motorOutput(d,f,p));
+    CHECK(f.tick(7000,false) && !motorOutput(d,f,p));
+    CHECK(f.command("MOTOR_TEST",7800,true,false)==Reply::Started);
+    CHECK(f.tick(7850,true) && !motorOutput(d,f,p));
+    CHECK(f.command("FACTORY ENTER",8000,true,true)==Reply::Busy);
+    CHECK(f.command("BATTERY_READ",8100,true,true)==Reply::Read);
+
+    Power low;
+    low.update(0,3450,false);
+    tap(d,10);
+    uint32_t original=d.settings.encode();
+    for (int t=100; t<10000; t+=100) low.update(t,3450,false);
+    CHECK(low.scale==1000 && motorOutput(d,f,low));
+    low.update(10000,3450,false);
+    CHECK(low.scale<1000 && low.scale>900);
+    for (int t=10100; t<=40000; t+=100) low.update(t,3450,false);
+    CHECK(low.scale==100 && motorOutput(d,f,low));
+    low.update(40100,3300,false);
+    low.update(41000,3300,false);
+    CHECK(!low.blocked);
+    low.update(41001,3301,false);
+    low.update(41100,3300,false);
+    low.update(42099,3300,false);
+    CHECK(!low.blocked);
+    low.update(42100,3300,false);
+    CHECK(low.blocked && !motorOutput(d,f,low));
+    d.tick(42100,false,low.blocked);
+    CHECK(d.phase==Phase::Low && !d.scene.volume && !low.scale);
+    for (int t=42200; t<=60000; t+=100) low.update(t,3650,false);
+    CHECK(low.blocked);
+    for (int t=60100; t<=70000; t+=100) low.update(t,3650,true);
+    CHECK(!low.blocked && low.scale==1000);
+    low.update(70100,3650,true);
+    d.tick(70100,false,low.blocked);
+    CHECK(!low.blocked && motorOutput(d,f,low) && d.settings.encode()==original);
+    d.tick(71100,false,false);
+    CHECK(d.scene.volume==700 && d.scene.song==1);
+    d.abort(false);
+    CHECK(!motorOutput(d,f,low));
+
+    Power full;
+    for (int t=0; t<60000; t+=100) full.update(t,4150,true);
+    CHECK(!full.full && !full.white(59999));
+    full.update(60000,4150,true);
+    CHECK(full.full && full.white(60500));
+    full.update(60100,4150,false);
+    CHECK(!full.full && !full.white(60100));
+    Power startup;
+    startup.update(0,3300,false);
+    CHECK(!startup.canStart());
+    startup.update(100,0,true);
+    CHECK(startup.invalid && startup.blocked && !startup.full);
+    startup.update(200,9999,true);
+    CHECK(startup.invalid && startup.blocked && !startup.full);
+    CHECK(!motorOutput(running,f,startup));
+
+    // Cutoff spanning millis() rollover, followed by immediate external power recovery.
+    Power rebound;
+    uint32_t base = UINT32_MAX-600;
+    rebound.update(base,3300,false);
+    rebound.update(base+1000,3300,false);
+    CHECK(rebound.blocked);
+    for (uint32_t t=1100; t<=10000; t+=100) rebound.update(base+t,3800,true);
+    rebound.update(base+10100,3800,false);
+    for (uint32_t t=10200; t<=20100; t+=100) rebound.update(base+t,3800,true);
+    CHECK(!rebound.blocked);
+    rebound.update(base+20200,3800,true);
+    CHECK(rebound.canStart());
+    d.tick(base+20200,false,rebound.blocked);
+    CHECK(d.idle() && !motorOutput(d,f,rebound));
+}
+static void usbPower() {
+    Power p;
+    Controls d=awake();
+    Factory f;
+    d.settings.mode=2;
+    d.settings.level=640;
+    const uint32_t settings=d.settings.encode();
+    p.update(2000,3200,false);
+    p.update(3000,3200,false);
+    d.tick(3000,false,p.blocked);
+    CHECK(d.phase==Phase::Low && !motorOutput(d,f,p));
+    // Still below cutoff: one USB-present sample must allow recovery.
+    p.update(3100,3200,true);
+    d.tick(3100,false,p.blocked);
+    CHECK(p.canStart() && p.scale==1000 && d.phase==Phase::Starting && motorOutput(d,f,p));
+    d.tick(4100,false,p.blocked);
+    CHECK(d.scene.volume==640 && d.scene.song==2 && d.settings.encode()==settings);
+    for (uint32_t t=4200; t<=65000; t+=100) p.update(t,3100,true);
+    CHECK(!p.blocked && p.scale==1000 && p.canStart() && !p.full);
+    // Unplug with depleted battery: restart the cutoff dwell from this sample.
+    p.update(65100,3200,false);
+    CHECK(!p.blocked && !p.canStart());
+    p.update(66099,3200,false);
+    CHECK(!p.blocked);
+    p.update(66100,3200,false);
+    d.tick(66100,false,p.blocked);
+    CHECK(p.blocked && d.phase==Phase::Low && !motorOutput(d,f,p));
+    // Manual off stays off; waking by touch is allowed with USB and a low battery.
+    d.abort(false);
+    p.update(66200,3200,true);
+    d.tick(66200,false,p.blocked);
+    CHECK(d.idle() && !motorOutput(d,f,p));
+    tap(d,66300);
+    CHECK(d.active() && motorOutput(d,f,p));
+    // Normal plug/unplug keeps the same playback phase and settings.
+    d.tick(67400,false,p.blocked);
+    p.update(67500,3800,false);
+    d.tick(67500,false,p.blocked);
+    CHECK(d.phase==Phase::Playing && d.settings.encode()==settings && p.scale==1000);
+    // Restore manual brightness immediately when plugging in during a fade.
+    Power faded;
+    for (uint32_t t=0; t<=40000; t+=100) faded.update(t,3400,false);
+    CHECK(faded.scale==100 && !faded.blocked);
+    faded.update(40100,3400,true);
+    CHECK(faded.scale==1000 && faded.canStart());
+    // Sensor faults remain distinct from ordinary low battery.
+    p.update(67600,0,true);
+    CHECK(p.invalid && !p.canStart() && !motorOutput(d,f,p));
+}
 int main() {
     gestures();
     memory();
     battery();
     touchAndFixture();
     interruptions();
+    motorAndPower();
+    usbPower();
     printf("PASS %d checks\n",checks);
 }
